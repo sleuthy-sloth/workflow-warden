@@ -1,0 +1,17 @@
+[package]
+name = "workflow-warden"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Finds and fixes security problems in GitHub Actions workflows"
+repository = "https://github.com/sleuthy-sloth/workflow-warden"
+readme = "README.md"
+keywords = ["github-actions", "security", "linter", "ci"]
+categories = ["command-line-utilities", "development-tools"]
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }
+marked-yaml = "0.8"
+regex = "1"
+serde_json = "1"
+ureq = { version = "2", features = ["json"] }

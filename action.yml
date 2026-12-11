@@ -1,0 +1,84 @@
+name: Workflow Warden
+description: Find and fix security problems in GitHub Actions workflows
+branding:
+  icon: shield
+  color: gray-dark
+
+inputs:
+  path:
+    description: A workflow file, or a directory of them
+    required: false
+    default: .github/workflows
+  fail-on:
+    description: Fail when a finding is at least this severe (low, medium or high)
+    required: false
+    default: medium
+  format:
+    description: Output format (text or sarif)
+    required: false
+    default: text
+  fix:
+    description: Apply the suggested fixes in place
+    required: false
+    default: "false"
+  open-pr:
+    description: Commit the fixes to a branch and open a pull request. Needs contents and pull-requests write permissions.
+    required: false
+    default: "false"
+  token:
+    description: Token for the GitHub API (SHA pinning) and for opening pull requests
+    required: false
+    default: ${{ github.token }}
+
+runs:
+  using: composite
+  steps:
+    - name: Build Workflow Warden
+      shell: bash
+      run: cargo build --release --quiet --manifest-path "$GITHUB_ACTION_PATH/Cargo.toml"
+
+    - name: Scan workflows
+      id: scan
+      continue-on-error: true
+      shell: bash
+      env:
+        GITHUB_TOKEN: ${{ inputs.token }}
+        WW_PATH: ${{ inputs.path }}
+        WW_FAIL_ON: ${{ inputs.fail-on }}
+        WW_FORMAT: ${{ inputs.format }}
+        WW_FIX: ${{ inputs.fix == 'true' || inputs.open-pr == 'true' }}
+      run: |
+        set -euo pipefail
+        args=("$WW_PATH" --fail-on "$WW_FAIL_ON" --format "$WW_FORMAT")
+        if [ "$WW_FIX" = "true" ]; then
+          args+=(--fix)
+        fi
+        "$GITHUB_ACTION_PATH/target/release/workflow-warden" "${args[@]}"
+
+    - name: Open pull request with fixes
+      if: inputs.open-pr == 'true'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        WW_RUN_ID: ${{ github.run_id }}
+      run: |
+        set -euo pipefail
+        if git diff --quiet; then
+          echo "No fixes to propose."
+          exit 0
+        fi
+        branch="workflow-warden/fixes-${WW_RUN_ID}"
+        git config user.name "workflow-warden"
+        git config user.email "workflow-warden@users.noreply.github.com"
+        git switch -c "$branch"
+        git commit -am "Fix GitHub Actions security findings"
+        git push origin "$branch"
+        gh pr create \
+          --head "$branch" \
+          --title "Fix GitHub Actions security findings" \
+          --body "Opened by Workflow Warden. Review the suggested changes before merging."
+
+    - name: Fail when findings remain
+      if: steps.scan.outcome == 'failure'
+      shell: bash
+      run: exit 1
