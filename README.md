@@ -1,5 +1,7 @@
 # Workflow Warden
 
+[![CI](https://github.com/sleuthy-sloth/workflow-warden/actions/workflows/ci.yml/badge.svg)](https://github.com/sleuthy-sloth/workflow-warden/actions/workflows/ci.yml)
+
 A command-line linter for GitHub Actions workflows that finds common security problems and suggests a fix for each one. It can apply the fixes, emit SARIF for code scanning, or run as a GitHub Action that opens a pull request with the fixes.
 
 ## Checks
@@ -52,6 +54,7 @@ Inputs: `path`, `fail-on`, `format`, `fix`, `open-pr` and `token`. Without `open
 ```sh
 cargo test
 cargo clippy --all-targets -- -D warnings
+cargo fmt --all
 ```
 
 Each audit lives in `src/audits.rs`. Its fixture workflows are in `tests/fixtures/`, and `tests/audits.rs` checks each finding and fix against them.
