@@ -249,7 +249,9 @@ fn permissions(wf: &Workflow, out: &mut Vec<Finding>) {
     }
 
     let missing_top_level = root.get_node("permissions").is_none()
-        && job_maps.iter().any(|job| job.get_node("permissions").is_none());
+        && job_maps
+            .iter()
+            .any(|job| job.get_node("permissions").is_none());
     if missing_top_level {
         let jobs_line = key_pos(root, "jobs").map(|(line, _)| line);
         let fix = jobs_line.map(|line| {

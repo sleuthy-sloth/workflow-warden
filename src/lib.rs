@@ -66,5 +66,8 @@ fn workflow_files(path: &Path) -> Result<Vec<PathBuf>, String> {
 }
 
 fn is_workflow_file(path: &Path) -> bool {
-    matches!(path.extension().and_then(|x| x.to_str()), Some("yml" | "yaml"))
+    matches!(
+        path.extension().and_then(|x| x.to_str()),
+        Some("yml" | "yaml")
+    )
 }

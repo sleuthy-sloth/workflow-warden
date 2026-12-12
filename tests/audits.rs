@@ -64,8 +64,9 @@ fn unpinned_actions_are_pinned_through_the_resolver() {
 
     let findings = check(&wf, None);
     assert_eq!(findings.len(), 2);
-    assert!(findings.iter().all(|f| f.audit == "unpinned-action"
-        && f.fix.is_none()));
+    assert!(findings
+        .iter()
+        .all(|f| f.audit == "unpinned-action" && f.fix.is_none()));
 
     let findings = check(&wf, Some(&FakeResolver));
     assert_eq!(findings.len(), 2);

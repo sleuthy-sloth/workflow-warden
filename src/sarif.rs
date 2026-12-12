@@ -8,7 +8,10 @@ const RULES: &[(&str, &str)] = &[
     ("template-injection", "Untrusted input in a run script"),
     ("unpinned-action", "Action not pinned to a commit SHA"),
     ("permissions", "Missing or over-broad token permissions"),
-    ("pull-request-target", "PR code checked out with write access"),
+    (
+        "pull-request-target",
+        "PR code checked out with write access",
+    ),
 ];
 
 pub fn to_sarif(findings: &[Finding]) -> Value {
