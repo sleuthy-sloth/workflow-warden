@@ -16,9 +16,8 @@ impl ShaResolver for FakeResolver {
 }
 
 fn load(name: &str) -> Workflow {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures")
-        .join(name);
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let path = dir.join(name);
     let text = std::fs::read_to_string(&path).expect("fixture exists");
     Workflow::parse(&path, &text).expect("fixture parses")
 }
@@ -35,7 +34,8 @@ fn fixed(wf: &Workflow, findings: &[Finding]) -> String {
 
 /// True when the fixed text parses and no audit flags it any more.
 fn clean_after_fix(text: &str) -> bool {
-    let wf = Workflow::parse(Path::new("fixed.yml"), text).expect("fixed workflow still parses");
+    let path = Path::new("fixed.yml");
+    let wf = Workflow::parse(path, text).expect("fixed workflow still parses");
     check(&wf, None).is_empty()
 }
 
@@ -64,7 +64,8 @@ fn unpinned_actions_are_pinned_through_the_resolver() {
 
     let findings = check(&wf, None);
     assert_eq!(findings.len(), 2);
-    assert!(findings.iter().all(|f| f.audit == "unpinned-action" && f.fix.is_none()));
+    assert!(findings.iter().all(|f| f.audit == "unpinned-action"
+        && f.fix.is_none()));
 
     let findings = check(&wf, Some(&FakeResolver));
     assert_eq!(findings.len(), 2);

@@ -14,7 +14,8 @@ pub struct Workflow {
 
 impl Workflow {
     pub fn parse(path: &Path, text: &str) -> Result<Self, String> {
-        let root = parse_yaml(0, text).map_err(|e| format!("{}: {e:?}", path.display()))?;
+        let parsed = parse_yaml(0, text);
+        let root = parsed.map_err(|e| format!("{}: {e:?}", path.display()))?;
         Ok(Self {
             path: path.to_path_buf(),
             lines: text.lines().map(str::to_string).collect(),

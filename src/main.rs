@@ -54,7 +54,10 @@ fn main() -> ExitCode {
 
 fn run(cli: &Cli) -> Result<ExitCode, String> {
     let github = GithubResolver::new(std::env::var("GITHUB_TOKEN").ok());
-    let resolver: Option<&dyn ShaResolver> = if cli.offline { None } else { Some(&github) };
+    let mut resolver: Option<&dyn ShaResolver> = Some(&github);
+    if cli.offline {
+        resolver = None;
+    }
 
     let mut findings = scan(&cli.path, resolver)?;
     if cli.fix {

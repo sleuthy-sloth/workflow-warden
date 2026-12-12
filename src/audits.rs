@@ -307,10 +307,11 @@ fn checks_out_head(with: &MarkedMappingNode) -> bool {
     ["ref", "repository"]
         .iter()
         .filter_map(|key| with.get_scalar(key))
-        .any(|value| {
-            let text = value.as_str();
-            text.contains("github.event.pull_request.head") || text.contains("github.head_ref")
-        })
+        .any(|value| is_pull_request_head(value.as_str()))
+}
+
+fn is_pull_request_head(text: &str) -> bool {
+    text.contains("github.event.pull_request.head") || text.contains("github.head_ref")
 }
 
 fn triggers(root: &Node) -> Vec<String> {

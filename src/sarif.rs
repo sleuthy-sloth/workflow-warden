@@ -5,10 +5,10 @@ use serde_json::{json, Value};
 use crate::finding::Finding;
 
 const RULES: &[(&str, &str)] = &[
-    ("template-injection", "Untrusted input interpolated into a run script"),
-    ("unpinned-action", "Action not pinned to a full commit SHA"),
-    ("permissions", "Missing or overly broad GITHUB_TOKEN permissions"),
-    ("pull-request-target", "Pull request code checked out in a pull_request_target workflow"),
+    ("template-injection", "Untrusted input in a run script"),
+    ("unpinned-action", "Action not pinned to a commit SHA"),
+    ("permissions", "Missing or over-broad token permissions"),
+    ("pull-request-target", "PR code checked out with write access"),
 ];
 
 pub fn to_sarif(findings: &[Finding]) -> Value {

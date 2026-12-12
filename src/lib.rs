@@ -17,7 +17,8 @@ use workflow::Workflow;
 pub fn scan(path: &Path, resolver: Option<&dyn ShaResolver>) -> Result<Vec<Finding>, String> {
     let mut findings = Vec::new();
     for file in workflow_files(path)? {
-        let text = std::fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+        let read = std::fs::read_to_string(&file);
+        let text = read.map_err(|e| format!("{}: {e}", file.display()))?;
         let workflow = Workflow::parse(&file, &text)?;
         findings.extend(audits::check(&workflow, resolver));
     }
@@ -38,7 +39,8 @@ pub fn apply_fixes(findings: &[Finding]) -> Result<usize, String> {
         }
     }
     for (file, edits) in edits_by_file {
-        let text = std::fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+        let read = std::fs::read_to_string(&file);
+        let text = read.map_err(|e| format!("{}: {e}", file.display()))?;
         let lines: Vec<String> = text.lines().map(str::to_string).collect();
         let mut out = apply_edits(&lines, &edits).join("\n");
         if text.ends_with('\n') {
@@ -57,8 +59,12 @@ fn workflow_files(path: &Path) -> Result<Vec<PathBuf>, String> {
     let mut files: Vec<PathBuf> = entries
         .filter_map(|entry| entry.ok())
         .map(|entry| entry.path())
-        .filter(|p| matches!(p.extension().and_then(|x| x.to_str()), Some("yml" | "yaml")))
+        .filter(|path| is_workflow_file(path))
         .collect();
     files.sort();
     Ok(files)
+}
+
+fn is_workflow_file(path: &Path) -> bool {
+    matches!(path.extension().and_then(|x| x.to_str()), Some("yml" | "yaml"))
 }
