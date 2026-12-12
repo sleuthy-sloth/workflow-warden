@@ -58,8 +58,12 @@ pub fn apply_edits(lines: &[String], edits: &[Edit]) -> Vec<String> {
             Edit::Replace { line, text } => {
                 replace.insert(*line, split(text));
             }
-            Edit::InsertBefore { line, text } => before.entry(*line).or_default().extend(split(text)),
-            Edit::InsertAfter { line, text } => after.entry(*line).or_default().extend(split(text)),
+            Edit::InsertBefore { line, text } => {
+                before.entry(*line).or_default().extend(split(text));
+            }
+            Edit::InsertAfter { line, text } => {
+                after.entry(*line).or_default().extend(split(text));
+            }
         }
     }
 

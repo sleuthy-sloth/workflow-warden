@@ -14,7 +14,7 @@ pub struct Workflow {
 
 impl Workflow {
     pub fn parse(path: &Path, text: &str) -> Result<Self, String> {
-        let root = parse_yaml(0, text).map_err(|e| format!("{}: invalid YAML: {e:?}", path.display()))?;
+        let root = parse_yaml(0, text).map_err(|e| format!("{}: {e:?}", path.display()))?;
         Ok(Self {
             path: path.to_path_buf(),
             lines: text.lines().map(str::to_string).collect(),
@@ -28,7 +28,11 @@ pub fn jobs(root: &Node) -> Vec<&MarkedMappingNode> {
     root.as_mapping()
         .and_then(|map| map.get_node("jobs"))
         .and_then(Node::as_mapping)
-        .map(|jobs| jobs.iter().filter_map(|(_, job)| job.as_mapping()).collect())
+        .map(|jobs| {
+            jobs.iter()
+                .filter_map(|(_, job)| job.as_mapping())
+                .collect()
+        })
         .unwrap_or_default()
 }
 

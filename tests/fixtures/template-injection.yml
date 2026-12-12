@@ -9,7 +9,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Echo title
-        run: echo "New issue: ${{ github.event.issue.title }}"
+        run: 'echo "New issue: ${{ github.event.issue.title }}"'
       - name: Block
         env:
           SAFE: ${{ github.run_id }}

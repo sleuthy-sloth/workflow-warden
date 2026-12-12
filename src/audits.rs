@@ -1,12 +1,16 @@
 //! The audits. Each reads a parsed workflow and returns findings, with the edits that
 //! fix them where a safe fix can be suggested.
 
+use marked_yaml::types::MarkedMappingNode;
+use marked_yaml::Node;
 use regex::{Captures, Regex};
 
 use crate::finding::{Edit, Finding, Severity};
 use crate::resolver::ShaResolver;
 use crate::workflow::{first_key_pos, jobs, key_pos, steps, value_end, Workflow};
-use marked_yaml::Node;
+
+/// A `${{ }}` expression. The first group is the expression itself.
+const EXPRESSION: &str = r"\$\{\{\s*([^}]*?)\s*\}\}";
 
 /// Expressions whose values can be chosen by whoever opens an issue, sends a pull request
 /// or pushes a commit.
@@ -59,7 +63,7 @@ fn finding(
 /// Untrusted `${{ }}` values written straight into a `run:` script. The fix moves each
 /// value into an environment variable, which the script then reads.
 fn template_injection(wf: &Workflow, out: &mut Vec<Finding>) {
-    let expr_re = Regex::new(r"\$\{\{\s*([^}]*?)\s*\}\}").expect("static regex is valid");
+    let expr_re = Regex::new(EXPRESSION).expect("static regex is valid");
     for step in steps(&wf.root) {
         let Some((line, col)) = key_pos(step, "run") else {
             continue;
@@ -82,22 +86,13 @@ fn template_injection(wf: &Workflow, out: &mut Vec<Finding>) {
         let indent = " ".repeat(col - 1);
         let mut edits = Vec::new();
         for ln in line..=end {
-            let text = &wf.lines[ln - 1];
-            let new_text = expr_re
-                .replace_all(text, |caps: &Captures<'_>| {
-                    let expr = &caps[1];
-                    if is_untrusted(expr) {
-                        format!("${{{}}}", env_name(expr))
-                    } else {
-                        caps[0].to_string()
-                    }
-                })
-                .into_owned();
-            if new_text != *text {
-                edits.push(Edit::Replace {
+            let new_text = rewrite_expressions(&expr_re, &wf.lines[ln - 1]);
+            if new_text != wf.lines[ln - 1] {
+                let edit = Edit::Replace {
                     line: ln,
                     text: new_text,
-                });
+                };
+                edits.push(edit);
             }
         }
 
@@ -105,48 +100,70 @@ fn template_injection(wf: &Workflow, out: &mut Vec<Finding>) {
             .iter()
             .map(|e| format!("{}: ${{{{ {} }}}}", env_name(e), e))
             .collect();
-        let env_edit = match step.get_node("env") {
-            None => {
-                let mut text = vec![format!("{indent}env:")];
-                text.extend(entries.iter().map(|e| format!("{indent}  {e}")));
-                Some(Edit::InsertAfter {
-                    line: end,
-                    text: text.join("\n"),
-                })
-            }
-            Some(Node::Mapping(env)) => match (key_pos(step, "env"), first_key_pos(env)) {
-                (Some((env_line, _)), Some((child_line, child_col))) if child_line > env_line => {
-                    let child_indent = " ".repeat(child_col - 1);
-                    let text = entries
-                        .iter()
-                        .map(|e| format!("{child_indent}{e}"))
-                        .collect::<Vec<_>>()
-                        .join("\n");
-                    Some(Edit::InsertAfter {
-                        line: env_line,
-                        text,
-                    })
-                }
-                _ => None,
-            },
-            Some(_) => None,
-        };
-        let fix = env_edit.map(|env_edit| {
-            edits.push(env_edit);
-            edits
-        });
-
+        let mut fix = None;
+        if let Some(env) = env_edit(step, end, &indent, &entries) {
+            edits.push(env);
+            fix = Some(edits);
+        }
         out.push(finding(
             wf,
             "template-injection",
             Severity::High,
             line,
-            format!(
-                "`run:` puts untrusted input ({}) straight into the script; pass it through an environment variable",
-                found.join(", ")
-            ),
+            format!("untrusted input in `run:` script: {}", found.join(", ")),
             fix,
         ));
+    }
+}
+
+/// Rewrites each untrusted `${{ }}` in `text` as a shell variable reference.
+fn rewrite_expressions(re: &Regex, text: &str) -> String {
+    let rewrite = |caps: &Captures<'_>| {
+        let expr = &caps[1];
+        if is_untrusted(expr) {
+            format!("${{{}}}", env_name(expr))
+        } else {
+            caps[0].to_string()
+        }
+    };
+    re.replace_all(text, rewrite).into_owned()
+}
+
+/// The edit that adds `entries` to the step's `env:` block, creating the block when the step
+/// has none. Returns None when `env:` is not a block mapping the line-based fix can extend.
+fn env_edit(
+    step: &MarkedMappingNode,
+    end: usize,
+    indent: &str,
+    entries: &[String],
+) -> Option<Edit> {
+    match step.get_node("env") {
+        None => {
+            let mut text = vec![format!("{indent}env:")];
+            text.extend(entries.iter().map(|e| format!("{indent}  {e}")));
+            Some(Edit::InsertAfter {
+                line: end,
+                text: text.join("\n"),
+            })
+        }
+        Some(Node::Mapping(env)) => {
+            let (env_line, _) = key_pos(step, "env")?;
+            let (child_line, child_col) = first_key_pos(env)?;
+            if child_line <= env_line {
+                return None;
+            }
+            let child_indent = " ".repeat(child_col - 1);
+            let text = entries
+                .iter()
+                .map(|e| format!("{child_indent}{e}"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            Some(Edit::InsertAfter {
+                line: env_line,
+                text,
+            })
+        }
+        Some(_) => None,
     }
 }
 
@@ -154,7 +171,10 @@ fn template_injection(wf: &Workflow, out: &mut Vec<Finding>) {
 /// to the SHA it currently resolves to, keeping the original ref as a comment.
 fn unpinned_actions(wf: &Workflow, resolver: Option<&dyn ShaResolver>, out: &mut Vec<Finding>) {
     for map in jobs(&wf.root).into_iter().chain(steps(&wf.root)) {
-        let (Some(uses), Some((line, _))) = (map.get_scalar("uses"), key_pos(map, "uses")) else {
+        let Some(uses) = map.get_scalar("uses") else {
+            continue;
+        };
+        let Some((line, _)) = key_pos(map, "uses") else {
             continue;
         };
         let value = uses.as_str();
@@ -170,17 +190,7 @@ fn unpinned_actions(wf: &Workflow, resolver: Option<&dyn ShaResolver>, out: &mut
 
         let fix = resolver
             .and_then(|r| r.resolve(repo, git_ref).ok())
-            .and_then(|sha| {
-                let text = &wf.lines[line - 1];
-                let pinned = format!("@{git_ref}");
-                text.contains(&pinned).then(|| {
-                    vec![Edit::Replace {
-                        line,
-                        text: text.replacen(&pinned, &format!("@{sha} # {git_ref}"), 1),
-                    }]
-                })
-            });
-
+            .and_then(|sha| pin_edit(&wf.lines[line - 1], line, git_ref, &sha));
         out.push(finding(
             wf,
             "unpinned-action",
@@ -192,6 +202,19 @@ fn unpinned_actions(wf: &Workflow, resolver: Option<&dyn ShaResolver>, out: &mut
     }
 }
 
+/// The edit that pins `text`'s `@git_ref` to `sha`, keeping the ref as a trailing comment.
+fn pin_edit(text: &str, line: usize, git_ref: &str, sha: &str) -> Option<Vec<Edit>> {
+    let pinned = format!("@{git_ref}");
+    if !text.contains(&pinned) {
+        return None;
+    }
+    let edit = Edit::Replace {
+        line,
+        text: text.replacen(&pinned, &format!("@{sha} # {git_ref}"), 1),
+    };
+    Some(vec![edit])
+}
+
 /// `permissions: write-all`, and a workflow with no top-level permissions block while some
 /// job has none of its own. The fixes narrow the token to `contents: read`.
 fn permissions(wf: &Workflow, out: &mut Vec<Finding>) {
@@ -201,44 +224,47 @@ fn permissions(wf: &Workflow, out: &mut Vec<Finding>) {
     let job_maps = jobs(&wf.root);
 
     for map in std::iter::once(root).chain(job_maps.iter().copied()) {
-        if let (Some(value), Some((line, col))) = (map.get_scalar("permissions"), key_pos(map, "permissions")) {
-            if value.as_str() == "write-all" {
-                let pad = " ".repeat(col - 1);
-                out.push(finding(
-                    wf,
-                    "permissions",
-                    Severity::High,
-                    line,
-                    "`permissions: write-all` gives the GITHUB_TOKEN every scope".to_string(),
-                    Some(vec![Edit::Replace {
-                        line,
-                        text: format!("{pad}permissions:\n{pad}  contents: read"),
-                    }]),
-                ));
-            }
+        let Some(value) = map.get_scalar("permissions") else {
+            continue;
+        };
+        let Some((line, col)) = key_pos(map, "permissions") else {
+            continue;
+        };
+        if value.as_str() != "write-all" {
+            continue;
         }
+        let pad = " ".repeat(col - 1);
+        let edit = Edit::Replace {
+            line,
+            text: format!("{pad}permissions:\n{pad}  contents: read"),
+        };
+        out.push(finding(
+            wf,
+            "permissions",
+            Severity::High,
+            line,
+            "`permissions: write-all` gives the GITHUB_TOKEN every scope".to_string(),
+            Some(vec![edit]),
+        ));
     }
 
     let missing_top_level = root.get_node("permissions").is_none()
         && job_maps.iter().any(|job| job.get_node("permissions").is_none());
     if missing_top_level {
-        let (line, fix) = match key_pos(root, "jobs") {
-            Some((jobs_line, _)) => (
-                jobs_line,
-                Some(vec![Edit::InsertBefore {
-                    line: jobs_line,
-                    text: "permissions:\n  contents: read".to_string(),
-                }]),
-            ),
-            None => (1, None),
-        };
+        let jobs_line = key_pos(root, "jobs").map(|(line, _)| line);
+        let fix = jobs_line.map(|line| {
+            vec![Edit::InsertBefore {
+                line,
+                text: "permissions:\n  contents: read".to_string(),
+            }]
+        });
+        let message = "no top-level `permissions` block, so jobs get default token scopes";
         out.push(finding(
             wf,
             "permissions",
             Severity::Medium,
-            line,
-            "no top-level `permissions` block, so jobs without their own get the repository's default GITHUB_TOKEN scopes"
-                .to_string(),
+            jobs_line.unwrap_or(1),
+            message.to_string(),
             fix,
         ));
     }
@@ -247,9 +273,11 @@ fn permissions(wf: &Workflow, out: &mut Vec<Finding>) {
 /// A `pull_request_target` workflow that checks out the pull request's code. That workflow
 /// runs with secrets and write access, so this is reported without an automatic fix.
 fn pull_request_target(wf: &Workflow, out: &mut Vec<Finding>) {
-    if !triggers(&wf.root).iter().any(|t| t == "pull_request_target") {
+    let names = triggers(&wf.root);
+    if !names.iter().any(|t| t == "pull_request_target") {
         return;
     }
+    let message = "pull request code is checked out in a pull_request_target workflow";
     for step in steps(&wf.root) {
         let Some(uses) = step.get_scalar("uses") else {
             continue;
@@ -257,28 +285,32 @@ fn pull_request_target(wf: &Workflow, out: &mut Vec<Finding>) {
         let Some(with) = step.get_mapping("with") else {
             continue;
         };
-        if !uses.as_str().starts_with("actions/checkout") {
+        if !uses.as_str().starts_with("actions/checkout") || !checks_out_head(with) {
             continue;
         }
-        let checks_out_head = ["ref", "repository"]
-            .iter()
-            .filter_map(|key| with.get_scalar(key))
-            .any(|value| {
-                value.as_str().contains("github.event.pull_request.head")
-                    || value.as_str().contains("github.head_ref")
-            });
-        if let (true, Some((line, _))) = (checks_out_head, key_pos(step, "uses")) {
-            out.push(finding(
-                wf,
-                "pull-request-target",
-                Severity::High,
-                line,
-                "checks out pull request code in a `pull_request_target` workflow, which has write access and secrets"
-                    .to_string(),
-                None,
-            ));
-        }
+        let Some((line, _)) = key_pos(step, "uses") else {
+            continue;
+        };
+        out.push(finding(
+            wf,
+            "pull-request-target",
+            Severity::High,
+            line,
+            message.to_string(),
+            None,
+        ));
     }
+}
+
+/// Whether a checkout step's `ref` or `repository` points at the pull request's head.
+fn checks_out_head(with: &MarkedMappingNode) -> bool {
+    ["ref", "repository"]
+        .iter()
+        .filter_map(|key| with.get_scalar(key))
+        .any(|value| {
+            let text = value.as_str();
+            text.contains("github.event.pull_request.head") || text.contains("github.head_ref")
+        })
 }
 
 fn triggers(root: &Node) -> Vec<String> {

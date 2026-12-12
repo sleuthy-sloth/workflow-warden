@@ -26,8 +26,11 @@ impl GithubResolver {
 impl ShaResolver for GithubResolver {
     fn resolve(&self, repo: &str, git_ref: &str) -> Result<String, String> {
         let key = format!("{repo}@{git_ref}");
-        if let Some(sha) = self.cache.lock().map_err(|e| e.to_string())?.get(&key) {
-            return Ok(sha.clone());
+        {
+            let cache = self.cache.lock().map_err(|e| e.to_string())?;
+            if let Some(sha) = cache.get(&key) {
+                return Ok(sha.clone());
+            }
         }
 
         let url = format!("https://api.github.com/repos/{repo}/commits/{git_ref}");
@@ -47,10 +50,8 @@ impl ShaResolver for GithubResolver {
             .ok_or_else(|| format!("{repo}@{git_ref}: no commit found"))?
             .to_string();
 
-        self.cache
-            .lock()
-            .map_err(|e| e.to_string())?
-            .insert(key, sha.clone());
+        let mut cache = self.cache.lock().map_err(|e| e.to_string())?;
+        cache.insert(key, sha.clone());
         Ok(sha)
     }
 }

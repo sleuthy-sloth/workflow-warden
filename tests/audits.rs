@@ -45,12 +45,12 @@ fn template_injection_is_found_and_fixed() {
     let findings = check(&wf, None);
     let lines: Vec<usize> = findings.iter().map(|f| f.line).collect();
     assert_eq!(lines, vec![12, 16]);
-    assert!(findings
-        .iter()
-        .all(|f| f.audit == "template-injection" && f.severity == Severity::High && f.fix.is_some()));
+    assert!(findings.iter().all(|f| f.audit == "template-injection"
+        && f.severity == Severity::High
+        && f.fix.is_some()));
 
     let text = fixed(&wf, &findings);
-    assert!(text.contains("run: echo \"New issue: ${GITHUB_EVENT_ISSUE_TITLE}\""));
+    assert!(text.contains("run: 'echo \"New issue: ${GITHUB_EVENT_ISSUE_TITLE}\"'"));
     assert!(text.contains("GITHUB_EVENT_ISSUE_TITLE: ${{ github.event.issue.title }}"));
     assert!(text.contains("echo \"${GITHUB_EVENT_ISSUE_BODY}\""));
     assert!(text.contains("GITHUB_EVENT_ISSUE_BODY: ${{ github.event.issue.body }}"));
@@ -64,9 +64,7 @@ fn unpinned_actions_are_pinned_through_the_resolver() {
 
     let findings = check(&wf, None);
     assert_eq!(findings.len(), 2);
-    assert!(findings
-        .iter()
-        .all(|f| f.audit == "unpinned-action" && f.fix.is_none()));
+    assert!(findings.iter().all(|f| f.audit == "unpinned-action" && f.fix.is_none()));
 
     let findings = check(&wf, Some(&FakeResolver));
     assert_eq!(findings.len(), 2);

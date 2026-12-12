@@ -65,7 +65,8 @@ fn run(cli: &Cli) -> Result<ExitCode, String> {
 
     match cli.format {
         Format::Sarif => {
-            let report = serde_json::to_string_pretty(&sarif::to_sarif(&findings)).map_err(|e| e.to_string())?;
+            let report = serde_json::to_string_pretty(&sarif::to_sarif(&findings))
+                .map_err(|e| e.to_string())?;
             println!("{report}");
         }
         Format::Text => print_text(&findings),
